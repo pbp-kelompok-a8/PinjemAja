@@ -29,6 +29,7 @@ urlpatterns = [
     path('profile/', include('userprofile.urls')),
     path("chat/", include("chat.urls")),
     path('api/auth/', include('userprofile.api_urls')),
+    path('api/search/', include('search.api_urls')),
 ]
 
 if settings.DEBUG:
