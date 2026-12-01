@@ -1,0 +1,87 @@
+from rest_framework import serializers
+
+from item.models import Item
+from .models import SearchHistory
+
+
+class SearchItemSerializer(serializers.ModelSerializer):
+    """Serializer publik barang untuk hasil pencarian & filter mobile."""
+
+    id = serializers.UUIDField(format='hex_verbose', read_only=True)
+    category_display = serializers.CharField(source='get_category_display', read_only=True)
+    condition_display = serializers.CharField(source='get_condition_display', read_only=True)
+    price = serializers.SerializerMethodField()
+    formatted_price = serializers.SerializerMethodField()
+    location = serializers.SerializerMethodField()
+    status = serializers.SerializerMethodField()
+    status_display = serializers.SerializerMethodField()
+    is_available = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
+    owner_id = serializers.IntegerField(source='owner.id', read_only=True)
+    owner_username = serializers.CharField(source='owner.username', read_only=True)
+
+    class Meta:
+        model = Item
+        fields = [
+            'id',
+            'name',
+            'description',
+            'category',
+            'category_display',
+            'price',
+            'formatted_price',
+            'location',
+            'condition',
+            'condition_display',
+            'status',
+            'status_display',
+            'is_available',
+            'image_url',
+            'owner_id',
+            'owner_username',
+            'created_at',
+        ]
+
+    def get_price(self, obj):
+        return float(obj.price)
+
+    def get_formatted_price(self, obj):
+        return f"Rp{int(obj.price):,}".replace(',', '.')
+
+    def get_location(self, obj):
+        profile = getattr(obj.owner, 'profile', None)
+        city = (profile.city if profile else '').strip()
+        return city.title() if city else 'Lokasi belum diatur'
+
+    def get_status(self, obj):
+        return obj.display_status
+
+    def get_status_display(self, obj):
+        status_map = {
+            'tersedia': 'Tersedia',
+            'dipinjam': 'Terpinjam',
+            'pending': 'Menunggu Konfirmasi',
+            'tidak_tersedia': 'Tidak Tersedia',
+        }
+        return status_map.get(obj.display_status, 'Tidak Tersedia')
+
+    def get_is_available(self, obj):
+        return obj.display_status == 'tersedia'
+
+    def get_image_url(self, obj):
+        cover = obj.cover_image
+        if not cover or not cover.image:
+            return None
+        url = cover.image.url
+        if url.startswith('http://') or url.startswith('https://'):
+            return url
+        request = self.context.get('request')
+        return request.build_absolute_uri(url) if request else url
+
+
+class SearchHistorySerializer(serializers.ModelSerializer):
+    """Serializer riwayat kata kunci pencarian pengguna."""
+
+    class Meta:
+        model = SearchHistory
+        fields = ['id', 'keyword', 'created_at']
