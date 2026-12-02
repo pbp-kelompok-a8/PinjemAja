@@ -72,7 +72,13 @@ class SearchItemSerializer(serializers.ModelSerializer):
         cover = obj.cover_image
         if not cover or not cover.image:
             return None
-        url = cover.image.url
+        try:
+            url = cover.image.url
+        except Exception:
+            # Fallback ke MEDIA_URL lokal jika Cloudinary belum dikonfigurasi di env lokal
+            from django.conf import settings
+            media_url = getattr(settings, 'MEDIA_URL', '/media/')
+            url = f"{media_url.rstrip('/')}/{cover.image.name.lstrip('/')}"
         if url.startswith('http://') or url.startswith('https://'):
             return url
         request = self.context.get('request')
