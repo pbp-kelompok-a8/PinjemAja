@@ -101,7 +101,26 @@ class SearchApiTests(TestCase):
         ):
             self.assertNotIn(forbidden_key, sample)
 
-    def test_search_keyword_and_history_auto_saved(self):
+    def test_search_keyword_anonymous_does_not_save_or_expose_history(self):
+        # Walau ada row anonim lama di DB, respons anonim harus tetap []
+        SearchHistory.objects.create(user=None, keyword='legacy_anon')
+
+        response = self.client.get('/api/search/', {'q': 'Switch'})
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body['count'], 1)
+        self.assertEqual(body['items'][0]['name'], 'Nintendo Switch OLED')
+        self.assertEqual(body['history'], [])
+        self.assertEqual(
+            SearchHistory.objects.filter(user=None, keyword='Switch').count(), 0
+        )
+
+        res_hist = self.client.get('/api/search/history/')
+        self.assertEqual(res_hist.status_code, 200)
+        self.assertEqual(res_hist.json()['history'], [])
+
+    def test_search_keyword_authenticated_saves_history(self):
+        self.client.force_authenticate(user=self.borrower)
         response = self.client.get('/api/search/', {'q': 'Switch'})
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -145,17 +164,42 @@ class SearchApiTests(TestCase):
         res_name = self.client.get('/api/search/', {'sort': 'name_asc'})
         self.assertEqual(res_name.json()['items'][0]['name'], 'Nintendo Switch OLED')
 
-    def test_filter_invalid_price_returns_400(self):
-        res_nan = self.client.get('/api/search/', {'min_price': 'abc'})
-        self.assertEqual(res_nan.status_code, 400)
-        self.assertFalse(res_nan.json()['status'])
-        self.assertIn('min_price', res_nan.json()['errors'])
+    def test_filter_invalid_price_returns_400_and_does_not_save_history(self):
+        self.client.force_authenticate(user=self.borrower)
+
+        for bad_val in (
+            'abc',
+            'nan',
+            'NaN',
+            'sNaN',
+            'inf',
+            '-inf',
+            'Infinity',
+            '-100',
+            '1e99999',
+        ):
+            res_min = self.client.get(
+                '/api/search/', {'q': 'Switch', 'min_price': bad_val}
+            )
+            self.assertEqual(res_min.status_code, 400, f'min_price={bad_val}')
+            self.assertFalse(res_min.json()['status'])
+            self.assertIn('min_price', res_min.json()['errors'])
+
+            res_max = self.client.get(
+                '/api/search/', {'q': 'Switch', 'max_price': bad_val}
+            )
+            self.assertEqual(res_max.status_code, 400, f'max_price={bad_val}')
+            self.assertFalse(res_max.json()['status'])
+            self.assertIn('max_price', res_max.json()['errors'])
 
         res_inverted = self.client.get(
-            '/api/search/', {'min_price': '50000', 'max_price': '10000'}
+            '/api/search/', {'q': 'Switch', 'min_price': '50000', 'max_price': '10000'}
         )
         self.assertEqual(res_inverted.status_code, 400)
         self.assertIn('max_price', res_inverted.json()['errors'])
+
+        # Request gagal (400) tidak boleh tersimpan ke riwayat pencarian
+        self.assertEqual(SearchHistory.objects.filter(user=self.borrower).count(), 0)
 
     def test_nearby_filter_uses_authenticated_user_city(self):
         self.client.force_authenticate(user=self.borrower)
@@ -167,19 +211,57 @@ class SearchApiTests(TestCase):
         for item in body['items']:
             self.assertEqual(item['location'], 'Jakarta Selatan')
 
-    def test_locations_endpoint_returns_cities_and_choices(self):
+    def test_locations_endpoint_returns_cities_and_deduplicates_kota_prefix(self):
+        owner_dpk = User.objects.create_user(
+            username='owner_dpk',
+            email='dpk@example.com',
+            password='password123',
+        )
+        owner_dpk.profile.city = 'Kota Depok'
+        owner_dpk.profile.save()
+        Item.objects.create(
+            name='Tripod Kamera Depok',
+            description='Tripod aluminium kokoh',
+            category='fotografi',
+            owner=owner_dpk,
+            price=Decimal('15000.00'),
+            condition='baik',
+            status='tersedia',
+        )
+
         res = self.client.get('/api/search/locations/')
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertTrue(body['status'])
         self.assertIn('Jakarta Selatan', body['locations'])
         self.assertIn('Bandung', body['locations'])
+        self.assertEqual(body['locations'].count('Depok'), 1)
+        self.assertNotIn('Kota Depok', body['locations'])
         self.assertGreater(len(body['categories']), 0)
         self.assertGreater(len(body['conditions']), 0)
 
-    def test_history_crud_and_isolation(self):
+        # Pencarian pakai 'Depok' maupun 'Kota Depok' sama-sama menemukan barang
+        self.assertEqual(
+            self.client.get('/api/search/', {'location': 'Depok'}).json()['count'], 1
+        )
+        self.assertEqual(
+            self.client.get('/api/search/', {'location': 'Kota Depok'}).json()['count'], 1
+        )
+
+    def test_anonymous_cannot_delete_or_clear_history(self):
+        hist = SearchHistory.objects.create(user=self.borrower, keyword='switch')
+
+        res_del = self.client.delete(f'/api/search/history/{hist.pk}/')
+        self.assertEqual(res_del.status_code, 401)
+        self.assertTrue(SearchHistory.objects.filter(pk=hist.pk).exists())
+
+        res_clear = self.client.delete('/api/search/history/clear/')
+        self.assertEqual(res_clear.status_code, 401)
+        self.assertTrue(SearchHistory.objects.filter(pk=hist.pk).exists())
+
+    def test_history_crud_ordering_and_isolation(self):
         self.client.force_authenticate(user=self.borrower)
-        for kw in ('switch', 'tenda', 'proyektor'):
+        for kw in ('satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh'):
             self.client.get('/api/search/', {'q': kw})
 
         # Riwayat milik user lain tidak boleh bisa dihapus oleh borrower
@@ -192,13 +274,20 @@ class SearchApiTests(TestCase):
         res_list = self.client.get('/api/search/history/')
         self.assertEqual(res_list.status_code, 200)
         history = res_list.json()['history']
-        self.assertEqual(len(history), 3)
+        self.assertEqual(len(history), 5)
+        self.assertEqual(
+            [h['keyword'] for h in history],
+            ['tujuh', 'enam', 'lima', 'empat', 'tiga'],
+        )
 
         # Hapus 1 riwayat
         first_id = history[0]['id']
         res_del = self.client.delete(f'/api/search/history/{first_id}/')
         self.assertEqual(res_del.status_code, 200)
-        self.assertEqual(len(res_del.json()['history']), 2)
+        self.assertEqual(
+            [h['keyword'] for h in res_del.json()['history']],
+            ['enam', 'lima', 'empat', 'tiga', 'dua'],
+        )
 
         # Hapus semua riwayat
         res_clear = self.client.delete('/api/search/history/clear/')

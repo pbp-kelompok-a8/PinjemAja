@@ -53,8 +53,17 @@ class SearchItemSerializer(serializers.ModelSerializer):
         city = (profile.city if profile else '').strip()
         return city.title() if city else 'Lokasi belum diatur'
 
-    def get_status(self, obj):
+    def _resolve_display_status(self, obj):
+        if hasattr(obj, 'has_approved_tx') and hasattr(obj, 'has_pending_tx'):
+            if obj.has_approved_tx:
+                return 'dipinjam'
+            if obj.has_pending_tx:
+                return 'pending'
+            return obj.status
         return obj.display_status
+
+    def get_status(self, obj):
+        return self._resolve_display_status(obj)
 
     def get_status_display(self, obj):
         status_map = {
@@ -63,13 +72,14 @@ class SearchItemSerializer(serializers.ModelSerializer):
             'pending': 'Menunggu Konfirmasi',
             'tidak_tersedia': 'Tidak Tersedia',
         }
-        return status_map.get(obj.display_status, 'Tidak Tersedia')
+        return status_map.get(self._resolve_display_status(obj), 'Tidak Tersedia')
 
     def get_is_available(self, obj):
-        return obj.display_status == 'tersedia'
+        return self._resolve_display_status(obj) == 'tersedia'
 
     def get_image_url(self, obj):
-        cover = obj.cover_image
+        images = list(obj.images.all())
+        cover = images[0] if images else None
         if not cover or not cover.image:
             return None
         try:
