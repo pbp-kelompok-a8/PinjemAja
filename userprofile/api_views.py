@@ -1,10 +1,13 @@
 from django.contrib.auth import authenticate, login, logout
-from rest_framework.decorators import api_view, permission_classes
+from django.shortcuts import get_object_or_404
+from rest_framework.decorators import api_view, permission_classes, parser_classes
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from .forms import RegisterForm
-
+from .models import Profile
+from .serializers import ProfileSerializer, PublicProfileSerializer
 
 def _user_payload(user):
     return {"id": user.id, "username": user.username, "email": user.email}
@@ -66,3 +69,95 @@ def api_status(request):
         return Response({"status": True, "is_authenticated": True,
                          "user": _user_payload(request.user)})
     return Response({"status": True, "is_authenticated": False})
+
+def _flatten_errors(serializer):
+    return {k: [str(e) for e in v] for k, v in serializer.errors.items()}
+
+
+@api_view(["GET", "PATCH"])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def api_profile_me(request):
+    """Profil milik sendiri. Default permission: IsAuthenticated."""
+    profile, _ = Profile.objects.select_related("user").get_or_create(user=request.user)
+
+    if request.method == "GET":
+        data = ProfileSerializer(profile, context={"request": request}).data
+        return Response({"status": True, "profile": data})
+
+    serializer = ProfileSerializer(
+        profile, data=request.data, partial=True, context={"request": request}
+    )
+    if not serializer.is_valid():
+        return Response({
+            "status": False,
+            "message": "Data profil tidak valid.",
+            "errors": _flatten_errors(serializer),
+        }, status=400)
+    profile = serializer.save()
+    return Response({
+        "status": True,
+        "message": "Profil berhasil disimpan.",
+        "profile": ProfileSerializer(profile, context={"request": request}).data,
+    })
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def api_profile_public(request, user_id):
+    profile = get_object_or_404(
+        Profile.objects.select_related("user"), user__id=user_id, user__is_active=True
+    )
+    data = PublicProfileSerializer(profile, context={"request": request}).data
+    return Response({"status": True, "profile": data})
+
+
+@api_view(["DELETE"])
+def api_profile_avatar_delete(request):
+    profile, _ = Profile.objects.select_related("user").get_or_create(user=request.user)
+    if profile.avatar:
+        profile.avatar.delete(save=False)
+        profile.avatar = None
+        profile.save(update_fields=["avatar"])
+        message = "Foto profil berhasil dihapus."
+    else:
+        message = "Belum ada foto profil untuk dihapus."
+    return Response({
+        "status": True,
+        "message": message,
+        "profile": ProfileSerializer(profile, context={"request": request}).data,
+    })
+
+
+@api_view(["POST"])
+def api_account_delete(request):
+    """Body: {"password": "...", "permanent": true/false}"""
+    user = request.user
+
+    password = request.data.get("password")
+    if not isinstance(password, str) or not user.check_password(password):
+        return Response({"status": False, "message": "Password salah."}, status=400)
+
+    raw = request.data.get("permanent", False)
+    if isinstance(raw, bool):
+        permanent = raw
+    elif isinstance(raw, str) and raw.lower() in ("true", "false"):
+        permanent = raw.lower() == "true"
+    else:
+        return Response({
+            "status": False,
+            "message": "Data tidak valid.",
+            "errors": {"permanent": ["Harus true atau false."]},
+        }, status=400)
+
+    if permanent:
+        profile = Profile.objects.filter(user=user).first()
+        if profile and profile.avatar:
+            profile.avatar.delete(save=False)
+        logout(request)
+        user.delete()
+        return Response({"status": True, "message": "Akun dihapus permanen."})
+
+    user.is_active = False
+    user.save(update_fields=["is_active"])
+    logout(request)
+    return Response({"status": True, "message": "Akun dinonaktifkan."})

@@ -1,10 +1,12 @@
-from django.test import TestCase, Client
+from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from django.contrib.auth.models import User
 from django.urls import NoReverseMatch
 from django.utils.datastructures import MultiValueDict
 import datetime
 import io
+import shutil
+import tempfile
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -14,6 +16,18 @@ from item.models import Item, ItemImage
 from item.forms import ItemForm, MAX_PRICE, MultipleImageField
 from transaction.models import Transaksi
 
+TEMP_MEDIA = tempfile.mkdtemp()
+LOCAL_STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
+
+
+def tearDownModule():
+    shutil.rmtree(TEMP_MEDIA, ignore_errors=True)
+
+
+@override_settings(MEDIA_ROOT=TEMP_MEDIA, STORAGES=LOCAL_STORAGES)
 class SimpleItemTest(TestCase):
     def setUp(self):
         # Setup data dasar
@@ -232,8 +246,7 @@ class SimpleItemTest(TestCase):
         data = self._item_post_data('Barang Berfoto')
         data['images'] = [SimpleUploadedFile('a.png', png, content_type='image/png'),
                           SimpleUploadedFile('b.png', png, content_type='image/png')]
-        with self.settings(MEDIA_ROOT='/tmp/pinjemaja_test_media'):
-            response = self.client.post(reverse('item:item_create'), data)
+        response = self.client.post(reverse('item:item_create'), data)
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Item.objects.get(name='Barang Berfoto').images.count(), 2)
 
@@ -272,11 +285,10 @@ class SimpleItemTest(TestCase):
         self.assertFalse(Item.objects.filter(name='Barang Gagal').exists())
 
     def test_owner_hapus_satu_foto(self):
-        with self.settings(MEDIA_ROOT='/tmp/pinjemaja_test_media'):
-            img = ItemImage.objects.create(item=self.item, image=self._png(), order=0)
-            self.client.login(username='jihyo', password='password123')
-            response = self.client.post(
-                reverse('item:item_image_delete', args=[self.item.pk, img.pk]))
+        img = ItemImage.objects.create(item=self.item, image=self._png(), order=0)
+        self.client.login(username='jihyo', password='password123')
+        response = self.client.post(
+            reverse('item:item_image_delete', args=[self.item.pk, img.pk]))
         self.assertRedirects(response, reverse('item:item_update', args=[self.item.pk]),
                              fetch_redirect_response=False)
         self.assertFalse(ItemImage.objects.filter(pk=img.pk).exists())
@@ -331,6 +343,7 @@ class SimpleItemTest(TestCase):
         self.assertEqual(str(img), 'Foto Kamera Fujifilm #2')
 
 
+@override_settings(MEDIA_ROOT=TEMP_MEDIA, STORAGES=LOCAL_STORAGES)
 class ItemLockTest(TestCase):
     """Barang yang sedang dalam transaksi aktif tidak boleh diedit/dihapus."""
 
