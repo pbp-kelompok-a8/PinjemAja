@@ -1,13 +1,15 @@
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from rest_framework.test import APITestCase
 
 ME = "/api/profile/me/"
 DELETE = "/api/profile/delete/"
 PASSWORD = "RahasiaKuat123"
-
+LOGIN = "/api/auth/login/"
 
 class ProfileApiTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.user = User.objects.create_user(
             "tester", "tester@mail.com", PASSWORD
         )
@@ -19,8 +21,8 @@ class ProfileApiTests(APITestCase):
     def test_me_requires_login(self):
         res = self.client.get(ME)
         self.assertEqual(res.status_code, 401)
-        # TODO: aktifkan setelah exception handler global di-merge
-        # self.assertFalse(res.json()["status"])
+        self.assertFalse(res.json()["status"])
+        self.assertNotIn("detail", res.json())
 
     def test_me_returns_own_profile(self):
         self._login()
@@ -130,3 +132,26 @@ class ProfileApiTests(APITestCase):
         )
         self.assertEqual(res.status_code, 200)
         self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+
+    # ---------- format error global & throttle ----------
+    def test_not_found_uses_standard_format(self):
+        res = self.client.get("/api/profile/999999/")
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.json(), {"status": False, "message": "Data tidak ditemukan."})
+
+    def test_method_not_allowed_uses_standard_format(self):
+        res = self.client.get(LOGIN)
+        self.assertEqual(res.status_code, 405)
+        self.assertFalse(res.json()["status"])
+
+    def test_login_is_throttled_per_username(self):
+        bad = {"username": "tester", "password": "salah"}
+        for _ in range(10):
+            self.assertEqual(self.client.post(LOGIN, bad, format="json").status_code, 401)
+        res = self.client.post(LOGIN, bad, format="json")
+        self.assertEqual(res.status_code, 429)
+        self.assertFalse(res.json()["status"])
+        self.assertIn("retry_after", res.json())
+        # username lain tidak ikut terkunci
+        other = self.client.post(LOGIN, {"username": "lain", "password": "x"}, format="json")
+        self.assertEqual(other.status_code, 401)
