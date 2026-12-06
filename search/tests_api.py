@@ -295,3 +295,25 @@ class SearchApiTests(TestCase):
         self.assertEqual(res_clear.json()['history'], [])
         self.assertEqual(SearchHistory.objects.filter(user=self.borrower).count(), 0)
         self.assertEqual(SearchHistory.objects.filter(user=self.owner_bdg).count(), 1)
+
+    def test_overlong_search_query_caps_history_keyword_at_255(self):
+        self.client.force_authenticate(user=self.borrower)
+        long_query = 'a' * 300
+        res = self.client.get('/api/search/', {'q': long_query})
+        self.assertEqual(res.status_code, 200)
+        saved = SearchHistory.objects.filter(user=self.borrower).first()
+        self.assertIsNotNone(saved)
+        self.assertEqual(len(saved.keyword), 255)
+        self.assertEqual(saved.keyword, long_query[:255])
+
+    def test_history_delete_and_clear_reject_post_with_405(self):
+        self.client.force_authenticate(user=self.borrower)
+        hist = SearchHistory.objects.create(user=self.borrower, keyword='switch')
+
+        res_del_post = self.client.post(f'/api/search/history/{hist.pk}/')
+        self.assertEqual(res_del_post.status_code, 405)
+        self.assertTrue(SearchHistory.objects.filter(pk=hist.pk).exists())
+
+        res_clear_post = self.client.post('/api/search/history/clear/')
+        self.assertEqual(res_clear_post.status_code, 405)
+        self.assertTrue(SearchHistory.objects.filter(pk=hist.pk).exists())

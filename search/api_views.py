@@ -66,6 +66,7 @@ def _parse_multi_param(query_params, key):
 
 
 MAX_PRICE_FILTER = Decimal('999999999999')
+MAX_HISTORY_KEYWORD_LENGTH = 255
 
 
 def _parse_non_negative_price(raw_value, field_label):
@@ -172,7 +173,7 @@ def api_search_items(request):
     query = (params.get('q') or params.get('input') or '').strip()
     if query:
         if request.user.is_authenticated:
-            save_search_history(request, query)
+            save_search_history(request, query[:MAX_HISTORY_KEYWORD_LENGTH])
         items = items.filter(
             Q(name__icontains=query) | Q(description__icontains=query)
         )
@@ -281,7 +282,7 @@ def api_search_history(request):
 
 
 @extend_schema(tags=['Search'])
-@api_view(['DELETE', 'POST'])
+@api_view(['DELETE'])
 @permission_classes([IsAuthenticated])
 def api_delete_search_history(request, pk):
     """Menghapus satu riwayat pencarian milik pengguna yang sedang login."""
@@ -306,7 +307,7 @@ def api_delete_search_history(request, pk):
 
 
 @extend_schema(tags=['Search'])
-@api_view(['DELETE', 'POST'])
+@api_view(['DELETE'])
 @permission_classes([IsAuthenticated])
 def api_clear_search_history(request):
     """Menghapus seluruh riwayat pencarian milik pengguna yang sedang login."""
