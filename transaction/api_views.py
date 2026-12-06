@@ -8,6 +8,7 @@ from rest_framework.decorators import (
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from django.db import transaction
 
 from transaction.models import Transaksi
 from userprofile.models import Profile
@@ -21,7 +22,7 @@ from .serializers import (
     TransaksiRatingSerializer,
 )
 
-# helper
+# helper (nanti pindahin ke luar dh kl sempet)
 def success_response(data=None, message="Berhasil", http_status=status.HTTP_200_OK, **extra):
     payload = {"status": True, "message": message}
     if data is not None:
@@ -356,7 +357,7 @@ def transaksi_rating(request, transaksi_id):
     
     values = serializer.validated_data
 
-    with transaksi.atomic():
+    with transaction.atomic():
         if values['action'] == 'skip':
             transaksi.rating_dilewati = True
             transaksi.save(update_fields=['rating_dilewati'])
