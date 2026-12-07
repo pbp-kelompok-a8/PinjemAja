@@ -1,5 +1,6 @@
 from django.contrib.auth import authenticate, login, logout
 from django.shortcuts import get_object_or_404
+from rest_framework.authtoken.models import Token
 from rest_framework.decorators import (
     api_view, permission_classes, parser_classes, throttle_classes,
 )
@@ -28,11 +29,13 @@ def api_register(request):
         }, status=400)
     user = form.save()
     login(request, user)
+    token, _ = Token.objects.get_or_create(user=user)
     return Response({
         "status": True,
         "message": "Registrasi berhasil.",
         "username": user.username,
         "user": _user_payload(user),
+        "token": token.key,
     }, status=201)
 
 
@@ -51,17 +54,21 @@ def api_login(request):
             "message": "Username atau password salah, atau akun tidak aktif.",
         }, status=401)
     login(request, user)
+    token, _ = Token.objects.get_or_create(user=user)
     return Response({
         "status": True,
         "message": "Login berhasil.",
         "username": user.username,
         "user": _user_payload(user),
+        "token": token.key,
     })
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def api_logout(request):
+    if request.user.is_authenticated:
+        Token.objects.filter(user=request.user).delete()
     logout(request)
     return Response({"status": True, "message": "Logout berhasil."})
 
@@ -163,5 +170,6 @@ def api_account_delete(request):
 
     user.is_active = False
     user.save(update_fields=["is_active"])
+    Token.objects.filter(user=user).delete()
     logout(request)
     return Response({"status": True, "message": "Akun dinonaktifkan."})
