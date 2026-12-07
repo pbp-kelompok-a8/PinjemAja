@@ -93,7 +93,7 @@ def _apply_status_filter(qs, status_filter):
 # transaksi list peminjam
 # riwayat meminjam
 @api_view(['GET'])
-@authentication_classes([SessionAuthentication])
+
 @permission_classes([IsAuthenticated])
 def transaksi_borrowed(request):
     status_filter, err = _parse_status_filter(request)
@@ -118,7 +118,6 @@ def transaksi_borrowed(request):
 # permintaan masuk
 # transaksi list pemilik
 @api_view(['GET'])
-@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def transaksi_incoming(request):
     status_filter, err = _parse_status_filter(request)
@@ -142,7 +141,6 @@ def transaksi_incoming(request):
 
 # detail
 @api_view(['GET', 'PUT', 'PATCH'])
-@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def transaksi_detail(request, transaksi_id):
     transaksi = _get_transaksi_or_404(request.user, transaksi_id)
@@ -183,7 +181,6 @@ def transaksi_detail(request, transaksi_id):
 
 # create transaksi
 @api_view(['POST'])
-@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def transaksi_create(request, item_id):
     try:
@@ -221,7 +218,6 @@ def transaksi_create(request, item_id):
 
 #  upload/edit bukti pembayaran
 @api_view(['POST'])
-@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 @parser_classes([MultiPartParser, FormParser])
 def transaksi_upload_bukti(request, transaksi_id):
@@ -256,7 +252,6 @@ def transaksi_upload_bukti(request, transaksi_id):
 
 # aksi
 @api_view(['POST'])
-@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def transaksi_aksi(request, transaksi_id):
     transaksi = _get_transaksi_or_404(request.user, transaksi_id)
@@ -285,7 +280,6 @@ def transaksi_aksi(request, transaksi_id):
         ('menunggu_pengambilan', 'konfirmasi_pengambilan', True): ('disetujui', None),
         ('menunggu_konfirmasi', 'tolak', True):  ('ditolak', None),
         ('menunggu_konfirmasi', 'terima', True): ('disetujui', None),
-        ('ditolak', 'kirim_ulang', False):       ('menunggu_konfirmasi', None),
     }
 
     result = transitions.get((transaksi.status, aksi, owner))
@@ -321,7 +315,6 @@ def transaksi_aksi(request, transaksi_id):
     )
 
 @api_view(['POST'])
-@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def transaksi_rating(request, transaksi_id):
     transaksi = _get_transaksi_or_404(request.user, transaksi_id)
@@ -342,12 +335,6 @@ def transaksi_rating(request, transaksi_id):
             message="Rating hanya dapat diberikan setelah transaksi selesai.",
         )
     
-    if transaksi.rating_pemilik is not None or transaksi.rating_dilewati:
-        return error_response(
-            message="Rating untuk transaksi ini sudah diselesaikan.",
-            http_status=status.HTTP_409_CONFLICT,
-        )
-    
     serializer = TransaksiRatingSerializer(data=request.data)
     if not serializer.is_valid():
         return error_response(
@@ -358,9 +345,17 @@ def transaksi_rating(request, transaksi_id):
     values = serializer.validated_data
 
     with transaction.atomic():
+        transaksi = Transaksi.objects.select_for_update().get(pk=transaksi.pk)
+        if transaksi.rating_pemilik is not None or transaksi.rating_dilewati:
+            return error_response(
+                message="Rating untuk transaksi ini sudah diselesaikan.",
+                http_status=status.HTTP_409_CONFLICT,
+            )
+        
         if values['action'] == 'skip':
             transaksi.rating_dilewati = True
             transaksi.save(update_fields=['rating_dilewati'])
+            message = "Rating berhasil dilewati."
         else:
             transaksi.rating_pemilik = values['rating']
             transaksi.save(update_fields=['rating_pemilik'])
