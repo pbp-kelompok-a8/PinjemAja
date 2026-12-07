@@ -1,9 +1,8 @@
 from django.db.models import Q, Avg
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import (
-    api_view, authentication_classes, permission_classes, parser_classes,
+    api_view, permission_classes, parser_classes,
 )
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import IsAuthenticated
@@ -204,12 +203,28 @@ def transaksi_create(request, item_id):
             errors=serializer.errors,
         )
 
-    transaksi = serializer.save(
-        barang=barang,
-        peminjam=request.user,
-        pemilik=barang.owner,
-        status='menunggu_verifikasi',
-    )
+    with transaction.atomic():
+        barang = Item.objects.select_for_update().select_related('owner').get(pk=item_id)
+        active_statuses = [
+            'menunggu_verifikasi', 'menunggu_pembayaran', 'menunggu_pengambilan',
+            'menunggu_konfirmasi', 'disetujui',
+        ]
+
+        if barang.status != 'tersedia' or Transaksi.objects.filter(
+            barang=barang, status__in=active_statuses,
+        ).exists():
+            return error_response(
+                message="Barang sedang tidak tersedia.",
+                errors={"barang": ["Barang sudah dipinjam, sedang dalam proses peminjaman, atau tidak tersedia."]},
+                http_status=status.HTTP_409_CONFLICT,
+            )
+
+        transaksi = serializer.save(
+            barang=barang,
+            peminjam=request.user,
+            pemilik=barang.owner,
+            status='menunggu_verifikasi',
+        )
     return success_response(
         data=TransaksiDetailSerializer(transaksi, context={'request': request}).data,
         message="Permintaan peminjaman berhasil diajukan.",
@@ -262,52 +277,58 @@ def transaksi_aksi(request, transaksi_id):
         )
 
     aksi = request.data.get('aksi')
-    alasan = (request.data.get('alasan') or '').strip()
-
-    owner = transaksi.pemilik_id == request.user.id
-    borrower = transaksi.peminjam_id == request.user.id
-
-    if not (owner or borrower):
+    alasan = request.data.get('alasan', '')
+    if not isinstance(aksi, str) or not isinstance(alasan, str):
         return error_response(
-            message="Tidak memiliki akses.",
-            http_status=status.HTTP_403_FORBIDDEN,
+            message="Data aksi tidak valid.",
+            errors={"aksi": ["Aksi dan alasan harus berupa teks."]},
         )
+    alasan = alasan.strip()
 
-    transitions = {
-        ('menunggu_verifikasi', 'batal', False): ('dibatalkan', 'Peminjam'),
-        ('menunggu_verifikasi', 'batal', True):  ('dibatalkan', 'Pemilik'),
-        ('menunggu_verifikasi', 'terima', True): ('menunggu_pembayaran', None),
-        ('menunggu_pengambilan', 'konfirmasi_pengambilan', True): ('disetujui', None),
-        ('menunggu_konfirmasi', 'tolak', True):  ('ditolak', None),
-        ('menunggu_konfirmasi', 'terima', True): ('disetujui', None),
-    }
+    with transaction.atomic():
+        transaksi = Transaksi.objects.select_for_update().get(pk=transaksi.pk)
+        owner = transaksi.pemilik_id == request.user.id
+        borrower = transaksi.peminjam_id == request.user.id
 
-    result = transitions.get((transaksi.status, aksi, owner))
+        if not (owner or borrower):
+            return error_response(
+                message="Tidak memiliki akses.",
+                http_status=status.HTTP_403_FORBIDDEN,
+            )
 
-    # COD: verifikasi langsung ke menunggu_pengambilan
-    if (transaksi.status, aksi, owner) == ('menunggu_verifikasi', 'terima', True) \
-            and transaksi.metode_pengambilan == 'cod':
-        result = ('menunggu_pengambilan', None)
+        transitions = {
+            ('menunggu_verifikasi', 'batal', False): ('dibatalkan', 'Peminjam'),
+            ('menunggu_verifikasi', 'batal', True):  ('dibatalkan', 'Pemilik'),
+            ('menunggu_verifikasi', 'terima', True): ('menunggu_pembayaran', None),
+            ('menunggu_pengambilan', 'konfirmasi_pengambilan', True): ('disetujui', None),
+            ('menunggu_konfirmasi', 'tolak', True):  ('ditolak', None),
+            ('menunggu_konfirmasi', 'terima', True): ('disetujui', None),
+        }
 
-    if not result:
-        return error_response(
-            message="Aksi tidak tersedia untuk status ini.",
-            errors={"aksi": [f"Aksi '{aksi}' tidak valid untuk status '{transaksi.status}'."]},
-        )
+        result = transitions.get((transaksi.status, aksi, owner))
+        if (transaksi.status, aksi, owner) == ('menunggu_verifikasi', 'terima', True) \
+                and transaksi.metode_pengambilan == 'cod':
+            result = ('menunggu_pengambilan', None)
 
-    if aksi == 'tolak' and transaksi.status == 'menunggu_konfirmasi' and not alasan:
-        return error_response(
-            message="Alasan penolakan wajib diisi.",
-            errors={"alasan": ["Alasan penolakan wajib diisi."]},
-        )
+        if not result:
+            return error_response(
+                message="Aksi tidak tersedia untuk status ini.",
+                errors={"aksi": [f"Aksi '{aksi}' tidak valid untuk status '{transaksi.status}'."]},
+            )
 
-    transaksi.status = result[0]
-    if result[1]:
-        transaksi.dibatalkan_oleh = result[1]
-        transaksi.dibatalkan_pada = timezone.now()
-    if aksi == 'tolak':
-        transaksi.catatan_penolakan = alasan
-    transaksi.save()
+        if aksi == 'tolak' and transaksi.status == 'menunggu_konfirmasi' and not alasan:
+            return error_response(
+                message="Alasan penolakan wajib diisi.",
+                errors={"alasan": ["Alasan penolakan wajib diisi."]},
+            )
+
+        transaksi.status = result[0]
+        if result[1]:
+            transaksi.dibatalkan_oleh = result[1]
+            transaksi.dibatalkan_pada = timezone.now()
+        if aksi == 'tolak':
+            transaksi.catatan_penolakan = alasan
+        transaksi.save()
 
     return success_response(
         data=TransaksiDetailSerializer(transaksi, context={'request': request}).data,
