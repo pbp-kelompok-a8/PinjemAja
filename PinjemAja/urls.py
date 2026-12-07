@@ -32,6 +32,7 @@ urlpatterns = [
     path('api/profile/', include('userprofile.api_profile_urls')),
     path('api/items/', include('item.api_urls')),
     path('api/transactions/', include('transaction.api_urls')),
+    path('api/search/', include('search.api_urls')),
 ]
 
 if settings.DEBUG:
