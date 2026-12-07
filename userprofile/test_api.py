@@ -155,3 +155,18 @@ class ProfileApiTests(APITestCase):
         # username lain tidak ikut terkunci
         other = self.client.post(LOGIN, {"username": "lain", "password": "x"}, format="json")
         self.assertEqual(other.status_code, 401)
+
+    def test_other_client_cannot_lock_username(self):
+        bad = {"username": "tester", "password": "salah"}
+        for _ in range(10):
+            self.client.post(LOGIN, bad, format="json", REMOTE_ADDR="1.1.1.1")
+        res = self.client.post(LOGIN, bad, format="json", REMOTE_ADDR="1.1.1.1")
+        self.assertEqual(res.status_code, 429)
+
+        ok = self.client.post(
+            LOGIN,
+            {"username": "tester", "password": PASSWORD},
+            format="json",
+            REMOTE_ADDR="2.2.2.2",
+        )
+        self.assertEqual(ok.status_code, 200)
