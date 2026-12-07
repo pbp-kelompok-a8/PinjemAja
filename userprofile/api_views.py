@@ -1,6 +1,8 @@
 from django.contrib.auth import authenticate, login, logout
 from django.shortcuts import get_object_or_404
-from rest_framework.decorators import api_view, permission_classes, parser_classes
+from rest_framework.decorators import (
+    api_view, permission_classes, parser_classes, throttle_classes,
+)
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -8,6 +10,7 @@ from rest_framework.response import Response
 from .forms import RegisterForm
 from .models import Profile
 from .serializers import ProfileSerializer, PublicProfileSerializer
+from .throttles import LoginThrottle
 
 def _user_payload(user):
     return {"id": user.id, "username": user.username, "email": user.email}
@@ -35,6 +38,7 @@ def api_register(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([LoginThrottle])
 def api_login(request):
     user = authenticate(
         request,

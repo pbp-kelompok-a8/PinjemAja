@@ -303,7 +303,10 @@ class EditProfileHtmxViewTest(TestCase):
 GIF = (b'GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01'
        b'\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;')
 TEMP_MEDIA = tempfile.mkdtemp()
-
+TEST_STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
 
 def tearDownModule():
     shutil.rmtree(TEMP_MEDIA, ignore_errors=True)
@@ -465,7 +468,7 @@ class LogoutPostTest(TestCase):
 
 
 # ---------- Edit profil (non-HTMX) ----------
-@override_settings(MEDIA_ROOT=TEMP_MEDIA)
+@override_settings(MEDIA_ROOT=TEMP_MEDIA, STORAGES=TEST_STORAGES)
 class EditProfileViewExtraTest(TestCase):
     def setUp(self):
         self.user = User.objects.create_user('testuser', 'testuser@test.com', 'testpass123')
@@ -503,7 +506,7 @@ class EditProfileViewExtraTest(TestCase):
 
 
 # ---------- Edit profil (HTMX) ----------
-@override_settings(MEDIA_ROOT=TEMP_MEDIA)
+@override_settings(MEDIA_ROOT=TEMP_MEDIA, STORAGES=TEST_STORAGES)
 class EditProfileHtmxExtraTest(TestCase):
     def setUp(self):
         self.user = User.objects.create_user('testuser', 'testuser@test.com', 'testpass123')
@@ -565,7 +568,7 @@ class EditProfileHtmxExtraTest(TestCase):
 
 
 # ---------- Hapus avatar ----------
-@override_settings(MEDIA_ROOT=TEMP_MEDIA)
+@override_settings(MEDIA_ROOT=TEMP_MEDIA, STORAGES=TEST_STORAGES)
 class DeleteAvatarTest(TestCase):
     def setUp(self):
         self.user = User.objects.create_user('testuser', password='testpass123')
@@ -596,7 +599,7 @@ class DeleteAvatarTest(TestCase):
 
 
 # ---------- Hapus akun permanen ----------
-@override_settings(MEDIA_ROOT=TEMP_MEDIA)
+@override_settings(MEDIA_ROOT=TEMP_MEDIA, STORAGES=TEST_STORAGES)
 class HardDeleteAccountTest(TestCase):
     def setUp(self):
         self.user = User.objects.create_user('testuser', password='testpass123')
