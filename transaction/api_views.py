@@ -20,6 +20,7 @@ from .serializers import (
     BuktiPembayaranSerializer,
     TransaksiRatingSerializer,
 )
+from transaction.views import update_transaksi_selesai
 
 # helper (nanti pindahin ke luar dh kl sempet)
 def success_response(data=None, message="Berhasil", http_status=status.HTTP_200_OK, **extra):
@@ -95,6 +96,7 @@ def _apply_status_filter(qs, status_filter):
 
 @permission_classes([IsAuthenticated])
 def transaksi_borrowed(request):
+    update_transaksi_selesai()
     status_filter, err = _parse_status_filter(request)
     if err:
         return err
@@ -119,6 +121,7 @@ def transaksi_borrowed(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def transaksi_incoming(request):
+    update_transaksi_selesai()
     status_filter, err = _parse_status_filter(request)
     if err:
         return err
