@@ -49,7 +49,7 @@ class TransaksiDetailSerializer(TransaksiListSerializer):
     class Meta(TransaksiListSerializer.Meta):
         fields = TransaksiListSerializer.Meta.fields + [
             'peminjam_detail', 'pemilik_detail', 'barang_detail',
-            'harga_terkunci', 'bukti_pembayaran', 'bukti_pembayaran_url',
+            'harga_terkunci', 'bukti_pembayaran_url',
             'pesan_peminjam', 'catatan_penolakan',
             'dibatalkan_oleh', 'dibatalkan_pada',
             'rating_pemilik', 'rating_dilewati', 'sudah_diberi_rating',
