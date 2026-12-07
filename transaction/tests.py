@@ -404,6 +404,49 @@ class TransactionViewTests(TransactionTestBase):
         transaksi.refresh_from_db()
         self.assertEqual(transaksi.status, 'menunggu_konfirmasi')
 
+    def test_api_rejects_resubmit_action_until_new_proof_is_uploaded(self):
+        transaksi = self.make_transaction(status='ditolak')
+        response = self.client.post(
+            reverse('transaction_api:transaksi_aksi', args=[transaksi.pk]),
+            {'aksi': 'kirim_ulang'},
+        )
+        transaksi.refresh_from_db()
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(transaksi.status, 'ditolak')
+
+    def test_api_rating_skip_returns_success(self):
+        transaksi = self.make_transaction(status='selesai')
+        response = self.client.post(
+            reverse('transaction_api:transaksi_rating', args=[transaksi.pk]),
+            {'action': 'skip'},
+        )
+        transaksi.refresh_from_db()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['status'])
+        self.assertTrue(transaksi.rating_dilewati)
+
+    def test_api_action_rejects_non_string_inputs(self):
+        transaksi = self.make_transaction()
+        url = reverse('transaction_api:transaksi_aksi', args=[transaksi.pk])
+        for payload in ({'aksi': []}, {'aksi': 'tolak', 'alasan': {}}):
+            response = self.client.post(url, payload, content_type='application/json')
+            self.assertEqual(response.status_code, 400)
+            self.assertIn('errors', response.json())
+
+    def test_api_create_rejects_unavailable_or_active_item(self):
+        url = reverse('transaction_api:transaksi_create', args=[self.item.pk])
+        data = self.valid_booking_data()
+        self.item.status = 'tidak_tersedia'
+        self.item.save()
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 409)
+
+        self.item.status = 'tersedia'
+        self.item.save()
+        self.make_transaction(status='menunggu_verifikasi')
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 409)
+
     def test_invalid_action_and_non_participant_are_rejected(self):
         transaksi = self.make_transaction()
         url = reverse('transaction:aksi', args=[transaksi.pk])
