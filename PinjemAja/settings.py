@@ -201,4 +201,8 @@ REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
     ],
+    'EXCEPTION_HANDLER': 'PinjemAja.api_exceptions.api_exception_handler',
+    'DEFAULT_THROTTLE_RATES': {
+        'login': '10/min',
+    },
 }
