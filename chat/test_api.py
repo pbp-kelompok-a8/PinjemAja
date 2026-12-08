@@ -32,7 +32,7 @@ class ChatApiTests(APITestCase):
         self.assertEqual(first.status_code, 201, first.data)
         thread = first.data["conversation"]
         self.assertEqual(first.data["conversation_id"], thread["id"])
-        self.assertEqual(thread["item_name"], "Kamera")
+        self.assertEqual(thread["context_item"]["name"], "Kamera")
         self.assertEqual(thread["other_username"], self.owner.username)
         self.assertIsNone(thread["last_message"])
 
@@ -109,44 +109,92 @@ class ChatApiTests(APITestCase):
         self.assertEqual(response.data["code"], "not_authenticated")
         self.assertIn("Masuk kembali", response.data["message"])
 
-    def test_profile_chat_reuses_general_room_and_preserves_item_history(self):
-        item_id = self.client.post(self.start_url).data["conversation_id"]
-        item_messages_url = reverse("chat_api:messages", args=[item_id])
-        self.client.post(item_messages_url, {"text": "Untuk kamera"}, format="json")
+    def test_profile_and_item_chat_share_history_and_keep_item_context(self):
+        item_room = self.client.post(self.start_url).data
+        room_id = item_room["conversation_id"]
+        messages_url = reverse("chat_api:messages", args=[room_id])
+        sent = self.client.post(messages_url, {
+            "text": "Untuk kamera", "item_id": str(self.item.pk),
+        }, format="json")
+        self.assertEqual(sent.status_code, 201, sent.data)
+        self.assertEqual(sent.data["chat_message"]["context_item"]["name"], "Kamera")
         profile_url = reverse("chat_api:start_for_user", args=[self.owner.pk])
-
         opened = self.client.post(profile_url)
-        self.assertEqual(opened.status_code, 201, opened.data)
-        general_id = opened.data["conversation_id"]
-        self.assertEqual(opened.data["conversation"]["id"], general_id)
-        self.assertIsNone(opened.data["conversation"]["item_name"])
-        self.assertNotEqual(general_id, item_id)
-        self.assertEqual(self.client.post(profile_url).data["conversation_id"], general_id)
-
-        general_messages_url = reverse("chat_api:messages", args=[general_id])
-        self.assertEqual(self.client.get(general_messages_url).data["messages"], [])
-        sent = self.client.post(general_messages_url, {"text": "Halo dari profil"}, format="json")
-        self.assertEqual(sent.status_code, 201)
-        self.assertEqual(self.client.post(self.start_url).data["conversation_id"], item_id)
-        messages = self.client.get(item_messages_url).data["messages"]
-        self.assertEqual([message["text"] for message in messages], ["Untuk kamera"])
-        self.assertEqual(Conversation.objects.filter(item__isnull=True).count(), 1)
+        self.assertEqual(opened.status_code, 200)
+        self.assertEqual(opened.data["conversation_id"], room_id)
+        self.assertEqual(opened.data["conversation"]["other_user_id"], self.owner.pk)
+        self.assertNotIn("context_item", opened.data["conversation"])
+        self.client.post(messages_url, {"text": "Halo dari profil"}, format="json")
+        self.assertEqual(Conversation.objects.count(), 1)
+        self.assertEqual([m["text"] for m in self.client.get(messages_url).data["messages"]],
+                         ["Untuk kamera", "Halo dari profil"])
 
         self.client.force_login(self.owner)
-        from_other_side = reverse("chat_api:start_for_user", args=[self.borrower.pk])
-        reopened = self.client.post(from_other_side)
-        self.assertEqual(reopened.status_code, 200)
-        self.assertEqual(reopened.data["conversation_id"], general_id)
-        self.assertEqual(reopened.data["conversation"]["other_username"], self.borrower.username)
-        site_room = self.client.get(reverse("chat:conversation_detail", args=[general_id]))
-        self.assertContains(site_room, "Halo dari profil")
-        self.assertEqual(
-            [message.text for message in site_room.context["chat_messages"]],
-            ["Halo dari profil"],
-        )
+        reopened = self.client.post(reverse("chat_api:start_for_user", args=[self.borrower.pk]))
+        self.assertEqual(reopened.data["conversation_id"], room_id)
+        self.assertEqual(self.client.get(self.inbox_url).data["conversations"][0]["unread_count"], 2)
+        self.assertEqual(len(self.client.get(messages_url).data["messages"]), 2)
+        self.assertEqual(self.client.get(self.inbox_url).data["conversations"][0]["unread_count"], 0)
 
+    def test_legacy_rooms_are_grouped_per_person_and_hidden_messages_stay_private(self):
+        room = Conversation.objects.create(
+            participant_1=self.owner, participant_2=self.borrower, item=self.item,
+        )
+        other_room = Conversation.objects.create(
+            participant_1=self.borrower, participant_2=self.owner,
+        )
+        first = Message.objects.create(conversation=room, sender=self.owner, text="Barang")
+        Message.objects.create(conversation=other_room, sender=self.owner, text="Umum")
+        outsider_room = Conversation.objects.create(
+            participant_1=self.borrower, participant_2=self.outsider,
+        )
+        Message.objects.create(conversation=outsider_room, sender=self.outsider, text="Orang lain")
+        inbox = self.client.get(self.inbox_url).data["conversations"]
+        self.assertEqual(len(inbox), 2)
+        owner_room = next(row for row in inbox if row["other_user_id"] == self.owner.pk)
+        self.assertEqual(owner_room["unread_count"], 2)
+        self.assertEqual(owner_room["last_message"], "Umum")
+        self.assertEqual(self.client.post(self.start_url).data["conversation_id"], room.pk)
+
+        hide = reverse("chat_api:message_hide", args=[first.pk])
+        # Recipients cannot delete or hide another person's message.
+        self.assertEqual(self.client.post(hide).status_code, 404)
+        message_url = reverse("chat_api:messages", args=[other_room.pk])
+        self.assertEqual(len(self.client.get(message_url).data["messages"]), 2)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.post(hide).status_code, 200)
+        self.assertEqual(self.client.post(hide).status_code, 200)
+        visible = self.client.get(message_url).data["messages"]
+        self.assertEqual([m["text"] for m in visible], ["Umum"])
+        self.client.force_login(self.borrower)
+        self.assertEqual(len(self.client.get(message_url).data["messages"]), 2)
         self.client.force_login(self.outsider)
-        self.assertEqual(self.client.get(general_messages_url).status_code, 404)
+        self.assertEqual(self.client.post(hide).status_code, 404)
+        self.assertEqual(self.client.get(message_url).status_code, 404)
+
+    def test_edit_timestamp_context_validation_and_history_after_item_deletion(self):
+        room_id = self.client.post(self.start_url).data["conversation_id"]
+        messages_url = reverse("chat_api:messages", args=[room_id])
+        for bad_id in ("bad-uuid", str(self.item.pk)):
+            if bad_id != "bad-uuid":
+                self.item.owner = self.outsider
+                self.item.save(update_fields=["owner"])
+            response = self.client.post(messages_url, {"text": "Halo", "item_id": bad_id}, format="json")
+            self.assertEqual(response.status_code, 400, response.data)
+        self.item.owner = self.owner
+        self.item.save(update_fields=["owner"])
+        sent = self.client.post(messages_url, {
+            "text": "Halo", "item_id": str(self.item.pk),
+            "edited_at": "2000-01-01T00:00:00Z", "context_item": {"name": "Palsu"},
+        }, format="json").data["chat_message"]
+        self.assertIsNone(sent["edited_at"])
+        detail = reverse("chat_api:message_detail", args=[sent["id"]])
+        edited = self.client.patch(detail, {"text": "Halo baru"}, format="json")
+        self.assertIsNotNone(edited.data["chat_message"]["edited_at"])
+        self.assertEqual(edited.data["chat_message"]["context_item"]["name"], "Kamera")
+        self.item.delete()
+        self.assertTrue(Conversation.objects.filter(pk=room_id).exists())
+        self.assertEqual(self.client.get(messages_url).data["messages"][0]["context_item"]["name"], "Kamera")
 
     def test_profile_chat_requires_login_and_an_active_other_user(self):
         profile_url = reverse("chat_api:start_for_user", args=[self.owner.pk])

@@ -5,7 +5,7 @@ from django.db import models
 class Conversation(models.Model):
     item = models.ForeignKey(
         "item.Item",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         related_name="conversations",
         null=True,
         blank=True,
@@ -59,6 +59,8 @@ class Message(models.Model):
         on_delete=models.CASCADE,
     )
     text = models.TextField(max_length=2000)
+    edited_at = models.DateTimeField(null=True, blank=True)
+    context_item = models.JSONField(default=dict, blank=True)
     is_read = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 

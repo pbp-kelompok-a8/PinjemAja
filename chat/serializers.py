@@ -5,6 +5,7 @@ from .models import Conversation, Message
 
 class ConversationSerializer(serializers.ModelSerializer):
     other_username = serializers.SerializerMethodField()
+    other_user_id = serializers.SerializerMethodField()
     item_name = serializers.CharField(source="item.name", read_only=True, default=None)
     last_message = serializers.CharField(read_only=True, allow_null=True)
     last_activity_at = serializers.DateTimeField(read_only=True)
@@ -13,9 +14,13 @@ class ConversationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Conversation
         fields = (
-            "id", "other_username", "item_name", "last_message",
+            "id", "other_username", "other_user_id", "item_name", "last_message",
             "last_activity_at", "unread_count",
         )
+
+    def get_other_user_id(self, conversation):
+        user = self.context["request"].user
+        return conversation.participant_2_id if conversation.participant_1_id == user.pk else conversation.participant_1_id
 
     def get_other_username(self, conversation):
         user = self.context["request"].user
@@ -27,8 +32,8 @@ class ConversationSerializer(serializers.ModelSerializer):
 class MessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = Message
-        fields = ("id", "sender", "text", "created_at", "deleted_for_everyone")
-        read_only_fields = ("id", "sender", "created_at", "deleted_for_everyone")
+        fields = ("id", "sender", "text", "created_at", "deleted_for_everyone", "edited_at", "context_item")
+        read_only_fields = ("id", "sender", "created_at", "deleted_for_everyone", "edited_at", "context_item")
         extra_kwargs = {
             "text": {
                 "error_messages": {
@@ -43,4 +48,5 @@ class MessageSerializer(serializers.ModelSerializer):
         result = super().to_representation(instance)
         if instance.deleted_for_everyone:
             result["text"] = ""
+            result["context_item"] = {}
         return result
