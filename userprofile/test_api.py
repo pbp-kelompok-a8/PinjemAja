@@ -1,11 +1,14 @@
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APITestCase
+
 
 ME = "/api/profile/me/"
 DELETE = "/api/profile/delete/"
 PASSWORD = "RahasiaKuat123"
 LOGIN = "/api/auth/login/"
+REGISTER = "/api/auth/register/"
 
 class ProfileApiTests(APITestCase):
     def setUp(self):
@@ -170,3 +173,80 @@ class ProfileApiTests(APITestCase):
             REMOTE_ADDR="2.2.2.2",
         )
         self.assertEqual(ok.status_code, 200)
+
+    # ---------- hardening ----------
+    def test_patch_ignores_read_only_fields(self):
+        self._login()
+        before = self.client.get(ME).json()["profile"]
+        res = self.client.patch(ME, {
+            "username": "hacker", "rating": 5, "user_id": 999,
+            "joined": "2000-01-01T00:00:00Z", "bio": "halo",
+        }, format="json")
+        self.assertEqual(res.status_code, 200)
+        after = res.json()["profile"]
+        for key in ("username", "rating", "user_id", "joined"):
+            self.assertEqual(after[key], before[key])
+        self.assertEqual(after["bio"], "halo")
+
+    def test_login_error_message_is_identical(self):
+        User.objects.create_user("gone", "gone@mail.com", PASSWORD, is_active=False)
+        messages = set()
+        for creds in (
+            {"username": "tidakada", "password": PASSWORD},
+            {"username": "tester", "password": "salah"},
+            {"username": "gone", "password": PASSWORD},
+        ):
+            res = self.client.post(LOGIN, creds, format="json")
+            self.assertEqual(res.status_code, 401)
+            messages.add(res.json()["message"])
+        self.assertEqual(len(messages), 1)
+
+    def test_login_non_string_fields_is_400(self):
+        res = self.client.post(
+            LOGIN, {"username": ["a"], "password": {"x": 1}}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(res.json()["status"])
+
+    def test_login_and_register_non_object_body_is_400(self):
+        for url in (LOGIN, REGISTER):
+            res = self.client.post(url, ["a", "b"], format="json")
+            self.assertEqual(res.status_code, 400)
+
+    def test_register_duplicate_email_is_case_insensitive(self):
+        res = self.client.post(REGISTER, {
+            "username": "newuser", "email": "TESTER@MAIL.COM",
+            "password1": PASSWORD, "password2": PASSWORD,
+        }, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("email", res.json()["errors"])
+
+    def test_avatar_svg_disguised_as_png_is_rejected(self):
+        self._login()
+        svg = SimpleUploadedFile(
+            "a.png", b"<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+            content_type="image/png")
+        res = self.client.patch(ME, {"avatar": svg}, format="multipart")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("avatar", res.json()["errors"])
+
+    def test_register_is_throttled_per_ip(self):
+        for i in range(10):
+            res = self.client.post(REGISTER, {
+                "username": f"user{i}x", "email": f"u{i}@mail.com",
+                "password1": PASSWORD, "password2": PASSWORD,
+            }, format="json", REMOTE_ADDR="3.3.3.3")
+            self.assertEqual(res.status_code, 201)
+        res = self.client.post(REGISTER, {
+            "username": "user99x", "email": "u99@mail.com",
+            "password1": PASSWORD, "password2": PASSWORD,
+        }, format="json", REMOTE_ADDR="3.3.3.3")
+        self.assertEqual(res.status_code, 429)
+        self.assertFalse(res.json()["status"])
+
+    def test_account_delete_password_guessing_is_throttled(self):
+        self._login()
+        for _ in range(5):
+            res = self.client.post(DELETE, {"password": "salah"}, format="json")
+            self.assertEqual(res.status_code, 400)
+        res = self.client.post(DELETE, {"password": "salah"}, format="json")
+        self.assertEqual(res.status_code, 429)

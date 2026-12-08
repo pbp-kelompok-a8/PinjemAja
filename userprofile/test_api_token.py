@@ -40,3 +40,20 @@ class TokenAuthTests(TestCase):
         APIClient().post("/api/auth/logout/", **header)
         res = APIClient().get("/api/profile/me/", **header)
         self.assertEqual(res.status_code, 401)
+
+    def test_register_returns_token(self):
+        res = APIClient().post("/api/auth/register/", {
+            "username": "newtok", "email": "newtok@example.com",
+            "password1": "Pass12345!x", "password2": "Pass12345!x",
+        }, format="json")
+        self.assertEqual(res.status_code, 201)
+        self.assertTrue(res.json()["token"])
+
+    def test_patch_and_delete_avatar_with_token_only(self):
+        token = self._login().json()["token"]
+        header = {"HTTP_AUTHORIZATION": f"Token {token}"}
+        patch = APIClient().patch(
+            "/api/profile/me/", {"bio": "halo"}, format="json", **header)
+        self.assertEqual(patch.status_code, 200)
+        delete = APIClient().delete("/api/profile/avatar/", **header)
+        self.assertEqual(delete.status_code, 200)

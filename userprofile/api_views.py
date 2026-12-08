@@ -11,15 +11,24 @@ from rest_framework.response import Response
 from .forms import RegisterForm
 from .models import Profile
 from .serializers import ProfileSerializer, PublicProfileSerializer
-from .throttles import LoginThrottle
+from .throttles import LoginThrottle, RegisterThrottle, AccountDeleteThrottle
 
 def _user_payload(user):
     return {"id": user.id, "username": user.username, "email": user.email}
 
+def _invalid(errors):
+    return Response({
+        "status": False,
+        "message": "Data tidak valid.",
+        "errors": errors,
+    }, status=400)
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([RegisterThrottle])
 def api_register(request):
+    if not isinstance(request.data, dict):
+        return _invalid({"non_field_errors": ["Body harus berupa objek."]})
     form = RegisterForm(request.data)
     if not form.is_valid():
         return Response({
@@ -43,11 +52,14 @@ def api_register(request):
 @permission_classes([AllowAny])
 @throttle_classes([LoginThrottle])
 def api_login(request):
-    user = authenticate(
-        request,
-        username=request.data.get("username", ""),
-        password=request.data.get("password", ""),
-    )
+    if not isinstance(request.data, dict):
+        return _invalid({"non_field_errors": ["Body harus berupa objek."]})
+    username = request.data.get("username")
+    password = request.data.get("password")
+    if not isinstance(username, str) or not isinstance(password, str):
+        return _invalid({"username": ["Wajib berupa teks."],
+                         "password": ["Wajib berupa teks."]})
+    user = authenticate(request, username=username, password=password)
     if user is None:
         return Response({
             "status": False,
@@ -140,6 +152,7 @@ def api_profile_avatar_delete(request):
 
 
 @api_view(["POST"])
+@throttle_classes([AccountDeleteThrottle])
 def api_account_delete(request):
     """Body: {"password": "...", "permanent": true/false}"""
     user = request.user
