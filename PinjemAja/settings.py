@@ -206,5 +206,7 @@ REST_FRAMEWORK = {
     'EXCEPTION_HANDLER': 'PinjemAja.api_exceptions.api_exception_handler',
     'DEFAULT_THROTTLE_RATES': {
         'login': '10/min',
+        'register': '10/hour',
+        'account_delete': '5/hour',
     },
 }

@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from .forms import RegisterForm
 from .models import Profile
 from .serializers import ProfileSerializer, PublicProfileSerializer
-from .throttles import LoginThrottle
+from .throttles import LoginThrottle, RegisterThrottle, AccountDeleteThrottle
 
 def _user_payload(user):
     return {"id": user.id, "username": user.username, "email": user.email}
@@ -25,6 +25,7 @@ def _invalid(errors):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([RegisterThrottle])
 def api_register(request):
     if not isinstance(request.data, dict):
         return _invalid({"non_field_errors": ["Body harus berupa objek."]})
@@ -151,6 +152,7 @@ def api_profile_avatar_delete(request):
 
 
 @api_view(["POST"])
+@throttle_classes([AccountDeleteThrottle])
 def api_account_delete(request):
     """Body: {"password": "...", "permanent": true/false}"""
     user = request.user
