@@ -28,6 +28,7 @@ urlpatterns = [
     path('search/', include('search.urls')),
     path('profile/', include('userprofile.urls')),
     path("chat/", include("chat.urls")),
+    path('api/chat/', include('chat.api_urls')),
     path('api/auth/', include('userprofile.api_urls')),
     path('api/profile/', include('userprofile.api_profile_urls')),
     path('api/items/', include('item.api_urls')),
