@@ -15,6 +15,7 @@ def _file_url(request, file_field):
 
 
 class TransaksiListSerializer(serializers.ModelSerializer):
+    pemilik_detail = serializers.SerializerMethodField()
     barang_nama = serializers.CharField(
         source='barang.name',
         read_only=True,
@@ -46,6 +47,7 @@ class TransaksiListSerializer(serializers.ModelSerializer):
             'barang_image_url',
             'peminjam_username',
             'pemilik_username',
+            'pemilik_detail',
             'tanggal_mulai',
             'tanggal_selesai',
             'status',
@@ -66,10 +68,36 @@ class TransaksiListSerializer(serializers.ModelSerializer):
             else None
         )
 
+    def get_pemilik_detail(self, obj):
+        request = self.context.get('request')
+        try:
+            profile = obj.pemilik.profile
+        except ObjectDoesNotExist:
+            profile = None
+
+        show_payment_info = (
+            request is not None
+            and request.user.is_authenticated
+            and request.user.pk == obj.peminjam_id
+            and obj.status == 'menunggu_pembayaran'
+            and obj.metode_pengambilan != 'cod'
+            and profile is not None
+            and profile.has_payment_info
+        )
+
+        return {
+            'id': obj.pemilik_id,
+            'username': obj.pemilik.username,
+            'first_name': obj.pemilik.first_name,
+            'last_name': obj.pemilik.last_name,
+            'payment_provider': profile.payment_provider if show_payment_info else None,
+            'payment_number': profile.payment_number if show_payment_info else None,
+            'payment_holder': profile.payment_holder if show_payment_info else None,
+        }
+
 
 class TransaksiDetailSerializer(TransaksiListSerializer):
     peminjam_detail = serializers.SerializerMethodField()
-    pemilik_detail = serializers.SerializerMethodField()
     barang_detail = serializers.SerializerMethodField()
     bukti_pembayaran_url = serializers.SerializerMethodField()
     sudah_diberi_rating = serializers.BooleanField(read_only=True)
