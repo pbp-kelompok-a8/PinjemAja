@@ -60,9 +60,9 @@ class Transaksi(models.Model):
             t_mulai = datetime.strptime(t_mulai, "%Y-%m-%d").date()
         if isinstance(t_selesai, str):
             t_selesai = datetime.strptime(t_selesai, "%Y-%m-%d").date()
-        durasi = (t_selesai - t_mulai).days + 1
+        durasi = (t_selesai - t_mulai).days
         if durasi <= 0:
-            return 0
+            return 1
         return self.barang.price * durasi
 
     @property
